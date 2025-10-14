@@ -196,12 +196,110 @@ void external_function_test()
     bink_cstring_free(lines);
 }
 
+void load_save_test()
+{
+    int ret = BINK_OK;
+    BINK_Story *story = NULL;
+    char *err_msg = NULL;
+    char *lines = NULL;
+    char *save_string = NULL;
+
+    char *json_string = read_json_file("./inkfiles/runtime/load-save.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+
+    ret = bink_story_new(&story, json_string, &err_msg);
+    check_ret(ret, story, err_msg);
+
+    // Continue to get all initial text
+    ret = bink_story_continue_maximally(story, &lines, &err_msg);
+    check_ret(ret, story, err_msg);
+
+    // Check first line
+    if (strcmp(lines, "We arrived into London at 9.45pm exactly.\n") != 0)
+    {
+        printf("Expected: 'We arrived into London at 9.45pm exactly.\\n', got: '%s'\n", lines);
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_cstring_free(lines);
+
+    // Save the game state
+    ret = bink_story_save_state(story, &save_string, &err_msg);
+    check_ret(ret, story, err_msg);
+
+    printf("Save state: %s\n", save_string);
+
+    // Free the current story and create a new one
+    bink_story_free(story);
+    story = NULL;
+
+    ret = bink_story_new(&story, json_string, &err_msg);
+    check_ret(ret, story, err_msg);
+    free(json_string);
+
+    // Load the saved state
+    ret = bink_story_load_state(story, save_string, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_cstring_free(save_string);
+
+    // Choose first choice
+    ret = bink_story_choose_choice_index(story, 0, &err_msg);
+    check_ret(ret, story, err_msg);
+
+    // Continue to get the next text
+    ret = bink_story_continue_maximally(story, &lines, &err_msg);
+    check_ret(ret, story, err_msg);
+
+    // The text should contain both lines we expect
+    if (strstr(lines, "\"There is not a moment to lose!\" I declared.") == NULL)
+    {
+        printf("Expected text containing '\"There is not a moment to lose!\" I declared.' not found in: '%s'\n", lines);
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+
+    if (strstr(lines, "We hurried home to Savile Row as fast as we could.") == NULL)
+    {
+        printf("Expected text containing 'We hurried home to Savile Row as fast as we could.' not found in: '%s'\n", lines);
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+
+    bink_cstring_free(lines);
+
+    // Check that we are at the end
+    bool can_continue = false;
+    ret = bink_story_can_continue(story, &can_continue);
+    check_ret(ret, story, err_msg);
+
+    if (can_continue)
+    {
+        puts("Story should not be able to continue at this point\n");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+
+    // Check that there are no more choices
+    BINK_Choices *choices = NULL;
+    size_t choice_count = 0;
+    ret = bink_story_get_current_choices(story, &choices, &choice_count);
+    check_ret(ret, story, err_msg);
+
+    if (choice_count != 0)
+    {
+        printf("Expected 0 choices, got %zu\n", choice_count);
+        bink_choices_free(choices);
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+
+    bink_choices_free(choices);
+    bink_story_free(story);
+}
+
 int main(void)
 {
     choose_path_string_test();
     set_get_var_test();
     observe_variable_test();
     external_function_test();
+    load_save_test();
 
     puts("RT tests ok.\n");
 }

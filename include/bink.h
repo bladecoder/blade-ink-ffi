@@ -8,6 +8,7 @@ extern "C"
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #define BINK_OK 0
 #define BINK_FAIL 1
@@ -28,6 +29,8 @@ extern "C"
     int bink_story_choose_choice_index(BINK_Story *story, size_t choice_index, char **err_msg);
     int bink_story_get_current_tags(BINK_Story *story, BINK_Tags **tags, size_t *len);
     int bink_story_choose_path_string(BINK_Story *story, char *path, char **err_msg);
+    int bink_story_save_state(BINK_Story *story, char **state, char **err_msg);
+    int bink_story_load_state(BINK_Story *story, char *state, char **err_msg);
 
     void bink_choices_free(BINK_Choices *choices);
     int bink_choices_get_text(BINK_Choices *choices, size_t idx, char **text);
@@ -59,6 +62,8 @@ extern "C"
 
     size_t bink_fun_args_count(BINK_FunArgs *args);
     int bink_fun_args_get(BINK_FunArgs *args, size_t idx, BINK_Value **value, char **err_msg);
+
+
 
 #ifdef __cplusplus
 } /* extern "C" */

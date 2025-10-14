@@ -224,3 +224,56 @@ pub extern "C" fn bink_story_choose_path_string(
 
     BINK_OK
 }
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[no_mangle]
+pub extern "C" fn bink_story_load_state(
+    story: *mut Story,
+    state: *const c_char,
+    err_msg: *mut *mut c_char,
+) -> u32 {
+    if story.is_null() {
+        return BINK_FAIL_NULL_POINTER;
+    }
+
+    let story: &mut Story = unsafe { &mut *story };
+
+    let state_c_str: &CStr = unsafe { CStr::from_ptr(state) };
+
+    let result = story.load_state(state_c_str.to_str().unwrap());
+
+    match result {
+        Ok(_) => BINK_OK,
+        Err(e) => unsafe {
+            *err_msg = CString::new(e.to_string()).unwrap().into_raw();
+            BINK_FAIL
+        },
+    }
+}
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[no_mangle]
+pub extern "C" fn bink_story_save_state(
+    story: *mut Story,
+    state: *mut *mut c_char,
+    err_msg: *mut *mut c_char,
+) -> u32 {
+    if story.is_null() {
+        return BINK_FAIL_NULL_POINTER;
+    }
+
+    let story: &mut Story = unsafe { &mut *story };
+
+    let result = story.save_state();
+
+    match result {
+        Ok(s) => unsafe {
+            *state = CString::new(s).unwrap().into_raw();
+            BINK_OK
+        },
+        Err(e) => unsafe {
+            *err_msg = CString::new(e.to_string()).unwrap().into_raw();
+            BINK_FAIL
+        },
+    }
+}
