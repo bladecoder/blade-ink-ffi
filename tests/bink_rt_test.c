@@ -67,7 +67,7 @@ void set_get_var_test()
     }
     bink_value_free(v);
 
-    v = bink_value_new_int(15);
+    ret = bink_value_new_int(15, &v, &err_msg);
     check_ret(ret, story, err_msg);
     ret = bink_var_set(story, "x", v, &err_msg);
     check_ret(ret, story, err_msg);
@@ -89,7 +89,7 @@ void set_get_var_test()
     bink_story_free(story);
 }
 
-void var_callback(char *variable_name, BINK_Value *new_value, void *user_data)
+void var_callback(const char *variable_name, const BINK_Value *new_value, void *user_data)
 {
     char *err_msg = NULL;
     int val = 0;
@@ -137,15 +137,35 @@ void observe_variable_test()
     }
 }
 
-BINK_Value *fun_callback(char *func_name, BINK_FunArgs *args, void *user_data)
+BINK_Value *fun_callback(const char *func_name, const BINK_FunArgs *args, void *user_data)
 {
+    (void)user_data;
+
     char *err_msg = NULL;
     BINK_Value *value1 = NULL;
     BINK_Value *value2 = NULL;
+    size_t count = 0;
     int x = 0;
     int y = 0;
 
-    int ret = bink_fun_args_get(args, 0, &value1, &err_msg);
+    int ret = bink_fun_args_count(args, &count, &err_msg);
+    check_ret(ret, NULL, err_msg);
+    if (count != 2)
+    {
+        puts("External function test failed: argument count not expected\n");
+        exit(EXIT_FAILURE);
+    }
+
+    ret = bink_fun_args_get(args, 99, &value1, &err_msg);
+    if (ret != BINK_FAIL)
+    {
+        puts("External function test failed: invalid argument index did not fail\n");
+        exit(EXIT_FAILURE);
+    }
+    bink_cstring_free(err_msg);
+    err_msg = NULL;
+
+    ret = bink_fun_args_get(args, 0, &value1, &err_msg);
     check_ret(ret, NULL, err_msg);
     ret = bink_fun_args_get(args, 1, &value2, &err_msg);
     check_ret(ret, NULL, err_msg);
@@ -154,6 +174,8 @@ BINK_Value *fun_callback(char *func_name, BINK_FunArgs *args, void *user_data)
     check_ret(ret, NULL, err_msg);
     ret = bink_value_get_int(value2, &y, &err_msg);
     check_ret(ret, NULL, err_msg);
+    bink_value_free(value1);
+    bink_value_free(value2);
 
     printf("Calling  %s, ret=%d\n", func_name, x - y);
 
@@ -163,7 +185,11 @@ BINK_Value *fun_callback(char *func_name, BINK_FunArgs *args, void *user_data)
         exit(EXIT_FAILURE);
     }
 
-    return bink_value_new_int(x - y);
+    BINK_Value *result = NULL;
+    ret = bink_value_new_int(x - y, &result, &err_msg);
+    check_ret(ret, NULL, err_msg);
+
+    return result;
 }
 
 void external_function_test()
@@ -181,7 +207,18 @@ void external_function_test()
     ret = bink_story_new(&story, json_string, &err_msg);
     free(json_string);
     check_ret(ret, story, err_msg);
-    bink_bind_external_function(story, "externalFunction", &fun_callback, &user_data, &err_msg);
+
+    ret = bink_bind_external_function(story, "externalFunction", NULL, &user_data, &err_msg);
+    if (ret != BINK_FAIL_NULL_POINTER)
+    {
+        puts("External function test failed: NULL callback did not fail\n");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_cstring_free(err_msg);
+    err_msg = NULL;
+
+    ret = bink_bind_external_function(story, "externalFunction", &fun_callback, &user_data, &err_msg);
+    check_ret(ret, story, err_msg);
 
     ret = bink_story_continue_maximally(story, &lines, &err_msg);
     check_ret(ret, story, err_msg);
@@ -267,7 +304,7 @@ void load_save_test()
 
     // Check that we are at the end
     bool can_continue = false;
-    ret = bink_story_can_continue(story, &can_continue);
+    ret = bink_story_can_continue(story, &can_continue, &err_msg);
     check_ret(ret, story, err_msg);
 
     if (can_continue)
@@ -279,7 +316,7 @@ void load_save_test()
     // Check that there are no more choices
     BINK_Choices *choices = NULL;
     size_t choice_count = 0;
-    ret = bink_story_get_current_choices(story, &choices, &choice_count);
+    ret = bink_story_get_current_choices(story, &choices, &choice_count, &err_msg);
     check_ret(ret, story, err_msg);
 
     if (choice_count != 0)
@@ -293,6 +330,62 @@ void load_save_test()
     bink_story_free(story);
 }
 
+void ffi_safety_test()
+{
+    int ret = BINK_OK;
+    BINK_Story *story = NULL;
+    BINK_Value *value = NULL;
+    char *err_msg = NULL;
+    bool can_continue = true;
+
+    ret = bink_story_new(NULL, "{}", &err_msg);
+    if (ret != BINK_FAIL_NULL_POINTER)
+    {
+        puts("Expected NULL story output to fail.\n");
+        exit(EXIT_FAILURE);
+    }
+    bink_cstring_free(err_msg);
+    err_msg = NULL;
+
+    char invalid_utf8[] = {'{', (char)0xff, '}', '\0'};
+    ret = bink_story_new(&story, invalid_utf8, &err_msg);
+    if (ret != BINK_FAIL_INVALID_UTF8 || story != NULL)
+    {
+        puts("Expected invalid UTF-8 story JSON to fail.\n");
+        exit(EXIT_FAILURE);
+    }
+    bink_cstring_free(err_msg);
+    err_msg = NULL;
+
+    ret = bink_story_can_continue(NULL, &can_continue, &err_msg);
+    if (ret != BINK_FAIL_NULL_POINTER)
+    {
+        puts("Expected NULL story to fail.\n");
+        exit(EXIT_FAILURE);
+    }
+    bink_cstring_free(err_msg);
+    err_msg = NULL;
+
+    ret = bink_value_new_string(NULL, &value, &err_msg);
+    if (ret != BINK_FAIL_NULL_POINTER || value != NULL)
+    {
+        puts("Expected NULL string value to fail.\n");
+        exit(EXIT_FAILURE);
+    }
+    bink_cstring_free(err_msg);
+    err_msg = NULL;
+
+    ret = bink_value_new_int(7, NULL, &err_msg);
+    if (ret != BINK_FAIL_NULL_POINTER)
+    {
+        puts("Expected NULL value output to fail.\n");
+        exit(EXIT_FAILURE);
+    }
+    bink_cstring_free(err_msg);
+
+    puts("FFI safety tests ok.\n");
+}
+
 int main(void)
 {
     choose_path_string_test();
@@ -300,6 +393,7 @@ int main(void)
     observe_variable_test();
     external_function_test();
     load_save_test();
+    ffi_safety_test();
 
     puts("RT tests ok.\n");
 }

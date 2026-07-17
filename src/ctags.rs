@@ -1,40 +1,34 @@
-use std::{ffi::CString, os::raw::c_char};
+use std::os::raw::c_char;
 
-use crate::{BINK_FAIL, BINK_FAIL_NULL_POINTER, BINK_OK};
+use crate::{fail, ffi_guard, tags_ref, write_cstring, BINK_Result, BINK_Tags, TagsHandle};
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_tags_get(
-    tags: *const Vec<String>,
+    tags: *const BINK_Tags,
     idx: usize,
     tag: *mut *mut c_char,
-) -> u32 {
-    if tags.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let tags = match unsafe { tags_ref(tags, err_msg) } {
+            Ok(tags) => tags,
+            Err(result) => return result,
+        };
 
-    let tags: &Vec<String> = unsafe { &*tags };
-
-    let t = tags.get(idx);
-
-    match t {
-        Some(t) => unsafe {
-            *tag = CString::new(t.as_str()).unwrap_or_default().into_raw();
-        },
-        None => {
-            return BINK_FAIL;
+        match tags.tags.get(idx) {
+            Some(t) => unsafe { write_cstring(tag, t.as_str(), err_msg, "tag") },
+            None => fail(err_msg, format!("Tag {idx} not found.")),
         }
-    }
-
-    BINK_OK
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
-pub extern "C" fn bink_tags_free(tags: *mut Vec<String>) {
+pub extern "C" fn bink_tags_free(tags: *mut BINK_Tags) {
     if !tags.is_null() {
         unsafe {
-            drop(Box::from_raw(tags));
+            drop(Box::from_raw(tags.cast::<TagsHandle>()));
         }
     }
 }

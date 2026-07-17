@@ -1,40 +1,45 @@
 use std::{
     cell::RefCell,
-    ffi::{c_void, CStr, CString},
+    ffi::{c_void, CString},
     os::raw::c_char,
     rc::Rc,
 };
 
-use bladeink::{
-    story::{external_functions::ExternalFunction, Story},
-    value_type::ValueType,
+use bladeink::{story::external_functions::ExternalFunction, value_type::ValueType};
+
+use crate::{
+    fail, ffi_guard, fun_args_ref, into_fun_args_ptr, ok, read_cstr, story_mut, take_value,
+    write_ptr, write_usize, BINK_ExternalFunction, BINK_FunArgs, BINK_Result, BINK_Story,
+    BINK_Value, FunArgsHandle, ValueHandle,
 };
 
-use crate::{BINK_FAIL, BINK_FAIL_NULL_POINTER, BINK_OK};
-
 struct ExtFun {
-    callback: unsafe extern "C" fn(
-        *const c_char,
-        *const Vec<ValueType>,
-        *const c_void,
-    ) -> *const ValueType,
-    user_data: *const c_void,
+    callback:
+        unsafe extern "C" fn(*const c_char, *const BINK_FunArgs, *mut c_void) -> *mut BINK_Value,
+    user_data: *mut c_void,
 }
 
 impl ExternalFunction for ExtFun {
     fn call(&mut self, fun_name: &str, args: Vec<ValueType>) -> Option<ValueType> {
-        let cname = CString::new(fun_name).unwrap().into_raw();
-        let cargs = Box::into_raw(Box::new(args));
-        unsafe {
-            let ret = (self.callback)(cname, cargs, self.user_data);
-            drop(CString::from_raw(cname));
-            drop(Box::from_raw(cargs));
+        let Ok(cname) = CString::new(fun_name) else {
+            return None;
+        };
+        let cname = cname.into_raw();
+        let cargs = into_fun_args_ptr(FunArgsHandle { args });
+        let ret = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            (self.callback)(cname, cargs.cast_const(), self.user_data)
+        }))
+        .unwrap_or(std::ptr::null_mut());
 
-            if ret.is_null() {
-                None
-            } else {
-                Some(*Box::from_raw(ret as *mut ValueType))
-            }
+        unsafe {
+            drop(CString::from_raw(cname));
+            drop(Box::from_raw(cargs.cast::<FunArgsHandle>()));
+        }
+
+        if ret.is_null() {
+            None
+        } else {
+            Some(unsafe { take_value(ret) }.value)
         }
     }
 }
@@ -42,100 +47,106 @@ impl ExternalFunction for ExtFun {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_bind_external_function(
-    story: *mut Story,
+    story: *mut BINK_Story,
     func_name: *const c_char,
-    function: unsafe extern "C" fn(
-        *const c_char,
-        *const Vec<ValueType>,
-        *const c_void,
-    ) -> *const ValueType,
-    user_data: *const c_void,
+    function: BINK_ExternalFunction,
+    user_data: *mut c_void,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() || func_name.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let Some(function) = function else {
+            crate::set_error(err_msg, "external function callback must not be NULL.");
+            return BINK_Result::BINK_FAIL_NULL_POINTER;
+        };
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let func_name = match unsafe { read_cstr(func_name, err_msg, "func_name") } {
+            Ok(func_name) => func_name,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let name_c_str: &CStr = unsafe { CStr::from_ptr(func_name) };
-    let name_str_slice: &str = name_c_str.to_str().unwrap();
-
-    let result = story.bind_external_function(
-        name_str_slice,
-        Rc::new(RefCell::new(ExtFun {
-            callback: function,
-            user_data,
-        })),
-        false,
-    );
-
-    if let Err(err) = result {
-        unsafe {
-            *err_msg = CString::new(err.to_string()).unwrap().into_raw();
+        match story.story.bind_external_function(
+            func_name,
+            Rc::new(RefCell::new(ExtFun {
+                callback: function,
+                user_data,
+            })),
+            false,
+        ) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
         }
-        return BINK_FAIL;
-    }
-
-    BINK_OK
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_unbind_external_function(
-    story: *mut Story,
+    story: *mut BINK_Story,
     func_name: *const c_char,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() || func_name.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let func_name = match unsafe { read_cstr(func_name, err_msg, "func_name") } {
+            Ok(func_name) => func_name,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let name_c_str: &CStr = unsafe { CStr::from_ptr(func_name) };
-    let name_str_slice: &str = name_c_str.to_str().unwrap();
-
-    let result = story.unbind_external_function(name_str_slice);
-
-    if let Err(err) = result {
-        unsafe {
-            *err_msg = CString::new(err.to_string()).unwrap().into_raw();
+        match story.story.unbind_external_function(func_name) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
         }
-        return BINK_FAIL;
-    }
-
-    BINK_OK
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
-pub extern "C" fn bink_fun_args_count(args: *const Vec<ValueType>) -> usize {
-    let args: &Vec<ValueType> = unsafe { &*args };
-    args.len()
+pub extern "C" fn bink_fun_args_count(
+    args: *const BINK_FunArgs,
+    count: *mut usize,
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let args = match unsafe { fun_args_ref(args, err_msg) } {
+            Ok(args) => args,
+            Err(result) => return result,
+        };
+        unsafe { write_usize(count, args.args.len(), err_msg, "count") }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_fun_args_get(
-    args: *const Vec<ValueType>,
+    args: *const BINK_FunArgs,
     idx: usize,
-    value: *mut *mut ValueType,
+    value: *mut *mut BINK_Value,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    let args: &Vec<ValueType> = unsafe { &*args };
-    if idx >= args.len() {
-        unsafe {
-            *err_msg = CString::new(format!("Argument {} not found.", idx))
-                .unwrap()
-                .into_raw();
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let args = match unsafe { fun_args_ref(args, err_msg) } {
+            Ok(args) => args,
+            Err(result) => return result,
+        };
+        if idx >= args.args.len() {
+            return fail(err_msg, format!("Argument {idx} not found."));
         }
-        return BINK_FAIL;
-    }
 
-    unsafe {
-        *value = Box::into_raw(Box::new(args[idx].clone()));
-    }
-
-    BINK_OK
+        unsafe {
+            write_ptr(
+                value,
+                crate::into_value_ptr(ValueHandle {
+                    value: args.args[idx].clone(),
+                }),
+                err_msg,
+                "value",
+            )
+        }
+    })
 }

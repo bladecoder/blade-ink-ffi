@@ -1,42 +1,36 @@
-use std::{ffi::CString, os::raw::c_char, rc::Rc};
+use std::os::raw::c_char;
 
-use bladeink::choice::Choice;
-
-use crate::{BINK_FAIL, BINK_FAIL_NULL_POINTER, BINK_OK};
+use crate::{
+    choices_ref, fail, ffi_guard, write_cstring, BINK_Choices, BINK_Result, ChoicesHandle,
+};
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_choices_get_text(
-    choices: *const Vec<Rc<Choice>>,
+    choices: *const BINK_Choices,
     idx: usize,
     text: *mut *mut c_char,
-) -> u32 {
-    if choices.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let choices = match unsafe { choices_ref(choices, err_msg) } {
+            Ok(choices) => choices,
+            Err(result) => return result,
+        };
 
-    let choices: &Vec<Rc<Choice>> = unsafe { &*choices };
-
-    let choice = choices.get(idx);
-
-    match choice {
-        Some(choice) => unsafe {
-            *text = CString::new(choice.text.as_str()).unwrap().into_raw();
-        },
-        None => {
-            return BINK_FAIL;
+        match choices.choices.get(idx) {
+            Some(choice) => unsafe { write_cstring(text, choice.text.as_str(), err_msg, "text") },
+            None => fail(err_msg, format!("Choice {idx} not found.")),
         }
-    }
-
-    BINK_OK
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
-pub extern "C" fn bink_choices_free(choices: *mut Vec<Rc<Choice>>) {
+pub extern "C" fn bink_choices_free(choices: *mut BINK_Choices) {
     if !choices.is_null() {
         unsafe {
-            drop(Box::from_raw(choices));
+            drop(Box::from_raw(choices.cast::<ChoicesHandle>()));
         }
     }
 }

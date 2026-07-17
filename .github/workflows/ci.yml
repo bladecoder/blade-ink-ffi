@@ -21,12 +21,18 @@ jobs:
 
     - name: Build
       run: cargo build
+
+    - name: Install cbindgen
+      run: cargo install cbindgen
     
     - name: Check Clippy
       run: cargo clippy
 
     - name: Check fmt
       run: cargo fmt -- --check
+
+    - name: Check generated header
+      run: make -f tests/Makefile header_check
     
     - name: Test
       run: make -f tests/Makefile test 

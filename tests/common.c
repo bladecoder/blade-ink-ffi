@@ -24,9 +24,10 @@ void check_ret(int ret, BINK_Story *story, char *err_msg) {
 void print_choices(BINK_Choices *choices, size_t len) {
     for (size_t i=0; i < len; i++) {
         char *text = NULL;
-        int ret = bink_choices_get_text(choices, i, &text);
+        char *err_msg = NULL;
+        int ret = bink_choices_get_text(choices, i, &text, &err_msg);
         if (ret != BINK_OK) {
-            finish(EXIT_FAILURE, NULL, NULL);
+            finish(EXIT_FAILURE, NULL, err_msg);
         }
 
         printf("%lu. %s\n", i+1, text);

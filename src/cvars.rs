@@ -1,95 +1,98 @@
 use std::{
     cell::RefCell,
-    ffi::{c_void, CStr, CString},
+    ffi::{c_void, CString},
     os::raw::c_char,
     rc::Rc,
 };
 
-use bladeink::{
-    story::{variable_observer::VariableObserver, Story},
-    value_type::ValueType,
-};
+use bladeink::story::variable_observer::VariableObserver;
 
-use crate::{BINK_FAIL, BINK_FAIL_NULL_POINTER, BINK_OK};
+use crate::{
+    fail, ffi_guard, into_value_ptr, ok, read_cstr, story_mut, value_ref, write_ptr, BINK_Result,
+    BINK_Story, BINK_Value, BINK_VariableObserver, ValueHandle,
+};
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_var_get(
-    story: *mut Story,
+    story: *mut BINK_Story,
     name: *const c_char,
-    value: *mut *mut ValueType,
+    value: *mut *mut BINK_Value,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() || name.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let name = match unsafe { read_cstr(name, err_msg, "name") } {
+            Ok(name) => name,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let name_c_str: &CStr = unsafe { CStr::from_ptr(name) };
-    let name_str_slice: &str = name_c_str.to_str().unwrap();
-
-    let result = story.get_variable(name_str_slice);
-
-    match result {
-        Some(v) => unsafe {
-            *value = Box::into_raw(Box::new(v));
-            BINK_OK
-        },
-        None => {
-            unsafe {
-                *err_msg = CString::new(format!("Variable '{name_str_slice}' not found."))
-                    .unwrap()
-                    .into_raw();
-            }
-            BINK_FAIL
+        match story.story.get_variable(name) {
+            Some(v) => unsafe {
+                write_ptr(
+                    value,
+                    into_value_ptr(ValueHandle { value: v }),
+                    err_msg,
+                    "value",
+                )
+            },
+            None => fail(err_msg, format!("Variable '{name}' not found.")),
         }
-    }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_var_set(
-    story: *mut Story,
+    story: *mut BINK_Story,
     name: *const c_char,
-    value: *const ValueType,
+    value: *const BINK_Value,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() || name.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let name = match unsafe { read_cstr(name, err_msg, "name") } {
+            Ok(name) => name,
+            Err(result) => return result,
+        };
+        let value = match unsafe { value_ref(value, err_msg) } {
+            Ok(value) => value,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let name_c_str: &CStr = unsafe { CStr::from_ptr(name) };
-    let name_str_slice: &str = name_c_str.to_str().unwrap();
-
-    let val: &ValueType = unsafe { &*value };
-    let result = story.set_variable(name_str_slice, val);
-
-    if let Err(err) = result {
-        unsafe {
-            *err_msg = CString::new(err.to_string()).unwrap().into_raw();
+        match story.story.set_variable(name, &value.value) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
         }
-        return BINK_FAIL;
-    }
-
-    BINK_OK
+    })
 }
 
 struct VObserver {
-    callback: unsafe extern "C" fn(*const c_char, *const ValueType, *const c_void),
-    user_data: *const c_void,
+    callback: unsafe extern "C" fn(*const c_char, *const BINK_Value, *mut c_void),
+    user_data: *mut c_void,
 }
 
 impl VariableObserver for VObserver {
-    fn changed(&mut self, variable_name: &str, new_value: &ValueType) {
-        let cname = CString::new(variable_name).unwrap().into_raw();
-        let cnew_value = Box::into_raw(Box::new(new_value.clone()));
+    fn changed(&mut self, variable_name: &str, new_value: &bladeink::value_type::ValueType) {
+        let Ok(cname) = CString::new(variable_name) else {
+            return;
+        };
+        let cname = cname.into_raw();
+        let cnew_value = into_value_ptr(ValueHandle {
+            value: new_value.clone(),
+        });
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            (self.callback)(cname, cnew_value.cast_const(), self.user_data);
+        }));
         unsafe {
-            (self.callback)(cname, cnew_value, self.user_data);
             drop(CString::from_raw(cname));
-            drop(Box::from_raw(cnew_value));
+            drop(Box::from_raw(cnew_value.cast::<ValueHandle>()));
         }
     }
 }
@@ -97,35 +100,35 @@ impl VariableObserver for VObserver {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_observe_variable(
-    story: *mut Story,
+    story: *mut BINK_Story,
     variable_name: *const c_char,
-    observer: unsafe extern "C" fn(*const c_char, *const ValueType, *const c_void),
-    user_data: *const c_void,
+    observer: BINK_VariableObserver,
+    user_data: *mut c_void,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() || variable_name.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let Some(observer) = observer else {
+            crate::set_error(err_msg, "observer callback must not be NULL.");
+            return BINK_Result::BINK_FAIL_NULL_POINTER;
+        };
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let variable_name = match unsafe { read_cstr(variable_name, err_msg, "variable_name") } {
+            Ok(variable_name) => variable_name,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let name_c_str: &CStr = unsafe { CStr::from_ptr(variable_name) };
-    let name_str_slice: &str = name_c_str.to_str().unwrap();
-
-    let result = story.observe_variable(
-        name_str_slice,
-        Rc::new(RefCell::new(VObserver {
-            callback: observer,
-            user_data,
-        })),
-    );
-
-    if let Err(err) = result {
-        unsafe {
-            *err_msg = CString::new(err.to_string()).unwrap().into_raw();
+        match story.story.observe_variable(
+            variable_name,
+            Rc::new(RefCell::new(VObserver {
+                callback: observer,
+                user_data,
+            })),
+        ) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
         }
-        return BINK_FAIL;
-    }
-
-    BINK_OK
+    })
 }

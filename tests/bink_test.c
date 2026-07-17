@@ -26,7 +26,7 @@ int main(void) {
 
     while(!end) {
         bool can_continue;
-        ret = bink_story_can_continue(story, &can_continue);
+        ret = bink_story_can_continue(story, &can_continue, &err_msg);
         check_ret(ret, story, err_msg);
 
         while (can_continue) {
@@ -35,14 +35,14 @@ int main(void) {
             puts(line);
             bink_cstring_free(line);
             
-            ret = bink_story_can_continue(story, &can_continue);
+            ret = bink_story_can_continue(story, &can_continue, &err_msg);
             check_ret(ret, story, err_msg);
         }
 
         // Obtain and print choices
         size_t len = 0;
-        ret = bink_story_get_current_choices(story, &choices, &len);
-        check_ret(ret, story, NULL);
+        ret = bink_story_get_current_choices(story, &choices, &len, &err_msg);
+        check_ret(ret, story, err_msg);
         //printf("Num. choices: %lu\n", len);
 
         if (len !=0) {

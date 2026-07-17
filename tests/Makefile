@@ -51,24 +51,39 @@ clib: $(CLIB_HEADER) $(CLIB_SO_DEV_RELEASE)
 	#mv $(CLIB_SO_DEV_RELEASE) target/release/$(CLIB_SO_FULL)
 	#ln -sfv $(CLIB_SO_FULL) target/release/$(CLIB_SO_DEV)
 
+.PHONY: header
+header:
+	cbindgen --config cbindgen.toml --crate bink-ffi --output include/$(CLIB_HEADER)
+
+.PHONY: header_check
+header_check:
+	$(eval TMPDIR := $(shell mktemp -d))
+	cbindgen --config cbindgen.toml --crate bink-ffi --output $(TMPDIR)/$(CLIB_HEADER)
+	diff -u include/$(CLIB_HEADER) $(TMPDIR)/$(CLIB_HEADER)
+	rm -rf $(TMPDIR)
+
 .PHONY: clib_check
 clib_check: $(CLIB_SO_DEV_DEBUG)
 	$(eval TMPDIR := $(shell mktemp -d))
 	cp $(CLIB_SO_DEV_DEBUG) $(TMPDIR)/$(CLIB_SO_FULL)
 	ln -sfv $(CLIB_SO_FULL) $(TMPDIR)/$(CLIB_SO_DEV)
-	mv $(CLIB_HEADER) $(TMPDIR)/$(shell basename $(CLIB_HEADER))
+	cp include/$(CLIB_HEADER) $(TMPDIR)/$(shell basename $(CLIB_HEADER))
 	cc -g -Wall -Wextra -L$(TMPDIR) -I$(TMPDIR) \
 		-o $(TMPDIR)/bink_test ./tests/bink_test.c ./tests/common.c -lbink
-	LD_LIBRARY_PATH=$(TMPDIR) \
-		valgrind --trace-children=yes --leak-check=full \
-		--error-exitcode=1 \
-		$(TMPDIR)/bink_test 1>/dev/null
+	if command -v valgrind >/dev/null 2>&1; then \
+		LD_LIBRARY_PATH=$(TMPDIR) \
+			valgrind --trace-children=yes --leak-check=full \
+			--error-exitcode=1 \
+			$(TMPDIR)/bink_test 1>/dev/null; \
+	else \
+		LD_LIBRARY_PATH=$(TMPDIR) $(TMPDIR)/bink_test 1>/dev/null; \
+	fi
 	rm -rf $(TMPDIR)
 
 rust_check:
 	cargo test -- --show-output;
 
-check: rust_check clib_check
+check: rust_check header_check clib_check
 
 test: clean debug
 	cc -g -Wall -Wextra -Ltarget/debug -Itarget/debug \
@@ -93,7 +108,7 @@ install: $(CLI_EXEC_RELEASE) clib
 	install -p -D -m755 $(CLIB_SO_DEV_RELEASE) \
 		$(DESTDIR)$(LIBDIR)/$(CLIB_SO_FULL)
 	ln -sfv $(CLIB_SO_FULL) $(DESTDIR)$(LIBDIR)/$(CLIB_SO_DEV)
-	install -p -v -D -m644 $(CLIB_HEADER) \
+	install -p -v -D -m644 include/$(CLIB_HEADER) \
 		$(DESTDIR)$(INCLUDE_DIR)/$(shell basename $(CLIB_HEADER))
 
 uninstall:
@@ -101,4 +116,3 @@ uninstall:
 	- rm -fv $(DESTDIR)$(LIBDIR)/$(CLIB_SO_DEV)
 	- rm -fv $(DESTDIR)$(LIBDIR)/$(CLIB_SO_FULL)
 	- rm -fv $(DESTDIR)$(INCLUDE_DIR)/$(shell basename $(CLIB_HEADER))
-

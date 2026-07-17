@@ -1,279 +1,283 @@
-use std::{
-    ffi::{CStr, CString},
-    os::raw::c_char,
-    rc::Rc,
+use std::{os::raw::c_char, ptr};
+
+use crate::{
+    fail, ffi_guard, into_choices_ptr, into_story_ptr, into_tags_ptr, ok, read_cstr, story_mut,
+    write_bool, write_cstring, write_ptr, write_usize, BINK_Choices, BINK_Result, BINK_Story,
+    BINK_Tags, ChoicesHandle, StoryHandle, TagsHandle,
 };
-
-use bladeink::{choice::Choice, story::Story};
-
-use crate::{BINK_FAIL, BINK_FAIL_NULL_POINTER, BINK_OK};
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_new(
-    story: *mut *mut Story,
+    story: *mut *mut BINK_Story,
     json_string: *const c_char,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() || err_msg.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        if story.is_null() {
+            return crate::BINK_Result::BINK_FAIL_NULL_POINTER;
+        }
+        unsafe {
+            *story = ptr::null_mut();
+        }
 
-    unsafe {
-        *story = std::ptr::null_mut();
-        *err_msg = std::ptr::null_mut();
-    }
+        let json = match unsafe { read_cstr(json_string, err_msg, "json_string") } {
+            Ok(json) => json,
+            Err(result) => return result,
+        };
 
-    let c_str: &CStr = unsafe { CStr::from_ptr(json_string) };
-    let str_slice: &str = c_str.to_str().unwrap();
-
-    let result = Story::new(str_slice);
-
-    match result {
-        Ok(s) => unsafe {
-            *story = Box::into_raw(Box::new(s));
-            BINK_OK
-        },
-        Err(e) => unsafe {
-            *err_msg = CString::new(e.to_string()).unwrap().into_raw();
-            BINK_FAIL
-        },
-    }
+        match bladeink::story::Story::new(json) {
+            Ok(s) => unsafe {
+                write_ptr(
+                    story,
+                    into_story_ptr(StoryHandle { story: s }),
+                    err_msg,
+                    "story",
+                )
+            },
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
-pub extern "C" fn bink_story_free(story: *mut Story) {
+pub extern "C" fn bink_story_free(story: *mut BINK_Story) {
     if !story.is_null() {
         unsafe {
-            drop(Box::from_raw(story));
+            drop(Box::from_raw(story.cast::<StoryHandle>()));
         }
     }
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
-pub extern "C" fn bink_story_can_continue(story: *mut Story, can_continue: *mut bool) -> u32 {
-    if story.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
-
-    let story: &mut Story = unsafe { &mut *story };
-
-    unsafe {
-        *can_continue = story.can_continue();
-    }
-
-    BINK_OK
+pub extern "C" fn bink_story_can_continue(
+    story: *mut BINK_Story,
+    can_continue: *mut bool,
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        unsafe {
+            write_bool(
+                can_continue,
+                story.story.can_continue(),
+                err_msg,
+                "can_continue",
+            )
+        }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_cont(
-    story: *mut Story,
+    story: *mut BINK_Story,
     line: *mut *mut c_char,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let result = story.cont();
-
-    match result {
-        Ok(l) => unsafe {
-            *line = CString::new(l).unwrap().into_raw();
-            BINK_OK
-        },
-        Err(e) => unsafe {
-            *err_msg = CString::new(e.to_string()).unwrap().into_raw();
-            BINK_FAIL
-        },
-    }
+        match story.story.cont() {
+            Ok(l) => unsafe { write_cstring(line, l, err_msg, "line") },
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_continue_maximally(
-    story: *mut Story,
+    story: *mut BINK_Story,
     lines: *mut *mut c_char,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let result = story.continue_maximally();
-
-    match result {
-        Ok(l) => unsafe {
-            *lines = CString::new(l).unwrap().into_raw();
-            BINK_OK
-        },
-        Err(e) => unsafe {
-            *err_msg = CString::new(e.to_string()).unwrap().into_raw();
-            BINK_FAIL
-        },
-    }
+        match story.story.continue_maximally() {
+            Ok(l) => unsafe { write_cstring(lines, l, err_msg, "lines") },
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_get_current_choices(
-    story: *mut Story,
-    choices: *mut *mut Vec<Rc<Choice>>,
+    story: *mut BINK_Story,
+    choices: *mut *mut BINK_Choices,
     len: *mut usize,
-) -> u32 {
-    if story.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        if choices.is_null() {
+            return crate::BINK_Result::BINK_FAIL_NULL_POINTER;
+        }
+        unsafe {
+            *choices = ptr::null_mut();
+        }
 
-    let story: &mut Story = unsafe { &mut *story };
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
 
-    let result = Box::new(story.get_current_choices());
+        let result = story.story.get_current_choices();
+        let result_len = result.len();
+        let write_len = unsafe { write_usize(len, result_len, err_msg, "len") };
+        if write_len != ok() {
+            return write_len;
+        }
 
-    unsafe {
-        *len = result.len();
-        *choices = Box::into_raw(result);
-    }
-
-    BINK_OK
+        unsafe {
+            write_ptr(
+                choices,
+                into_choices_ptr(ChoicesHandle { choices: result }),
+                err_msg,
+                "choices",
+            )
+        }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_choose_choice_index(
-    story: *mut Story,
+    story: *mut BINK_Story,
     choice_index: usize,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let result = story.choose_choice_index(choice_index);
-
-    match result {
-        Ok(_) => BINK_OK,
-        Err(e) => {
-            unsafe {
-                *err_msg = CString::new(e.to_string()).unwrap().into_raw();
-            }
-            BINK_FAIL
+        match story.story.choose_choice_index(choice_index) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
         }
-    }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_get_current_tags(
-    story: *mut Story,
-    tags: *mut *mut Vec<String>,
+    story: *mut BINK_Story,
+    tags: *mut *mut BINK_Tags,
     len: *mut usize,
-) -> u32 {
-    if story.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        if tags.is_null() {
+            return crate::BINK_Result::BINK_FAIL_NULL_POINTER;
+        }
+        unsafe {
+            *tags = ptr::null_mut();
+        }
 
-    let story: &mut Story = unsafe { &mut *story };
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
 
-    let result = story.get_current_tags();
-
-    match result {
-        Ok(result) => unsafe {
-            *len = result.len();
-            *tags = Box::into_raw(Box::new(result));
-        },
-        Err(_) => return BINK_FAIL,
-    }
-
-    BINK_OK
+        match story.story.get_current_tags() {
+            Ok(result) => {
+                let result_len = result.len();
+                let write_len = unsafe { write_usize(len, result_len, err_msg, "len") };
+                if write_len != ok() {
+                    return write_len;
+                }
+                unsafe {
+                    write_ptr(
+                        tags,
+                        into_tags_ptr(TagsHandle { tags: result }),
+                        err_msg,
+                        "tags",
+                    )
+                }
+            }
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_choose_path_string(
-    story: *mut Story,
+    story: *mut BINK_Story,
     path: *const c_char,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() || path.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let path = match unsafe { read_cstr(path, err_msg, "path") } {
+            Ok(path) => path,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let path_c_str: &CStr = unsafe { CStr::from_ptr(path) };
-    let path_str_slice: &str = path_c_str.to_str().unwrap();
-
-    let result = story.choose_path_string(path_str_slice, true, None);
-
-    if let Err(desc) = result {
-        unsafe {
-            *err_msg = CString::new(desc.to_string()).unwrap().into_raw();
+        match story.story.choose_path_string(path, true, None) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
         }
-
-        return BINK_FAIL;
-    }
-
-    BINK_OK
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_load_state(
-    story: *mut Story,
+    story: *mut BINK_Story,
     state: *const c_char,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let state = match unsafe { read_cstr(state, err_msg, "state") } {
+            Ok(state) => state,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let state_c_str: &CStr = unsafe { CStr::from_ptr(state) };
-
-    let result = story.load_state(state_c_str.to_str().unwrap());
-
-    match result {
-        Ok(_) => BINK_OK,
-        Err(e) => unsafe {
-            *err_msg = CString::new(e.to_string()).unwrap().into_raw();
-            BINK_FAIL
-        },
-    }
+        match story.story.load_state(state) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn bink_story_save_state(
-    story: *mut Story,
+    story: *mut BINK_Story,
     state: *mut *mut c_char,
     err_msg: *mut *mut c_char,
-) -> u32 {
-    if story.is_null() {
-        return BINK_FAIL_NULL_POINTER;
-    }
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
 
-    let story: &mut Story = unsafe { &mut *story };
-
-    let result = story.save_state();
-
-    match result {
-        Ok(s) => unsafe {
-            *state = CString::new(s).unwrap().into_raw();
-            BINK_OK
-        },
-        Err(e) => unsafe {
-            *err_msg = CString::new(e.to_string()).unwrap().into_raw();
-            BINK_FAIL
-        },
-    }
+        match story.story.save_state() {
+            Ok(s) => unsafe { write_cstring(state, s, err_msg, "state") },
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
 }

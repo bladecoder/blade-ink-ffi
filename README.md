@@ -23,7 +23,7 @@ int main(void) {
 
     while(!end) {
         bool can_continue;
-        ret = bink_story_can_continue(story, &can_continue);
+        ret = bink_story_can_continue(story, &can_continue, &err_msg);
         check_ret(ret, story, err_msg);
 
         while (can_continue) {
@@ -32,14 +32,14 @@ int main(void) {
             puts(line);
             bink_cstring_free(line);
             
-            ret = bink_story_can_continue(story, &can_continue);
+            ret = bink_story_can_continue(story, &can_continue, &err_msg);
             check_ret(ret, story, err_msg);
         }
 
         // Obtain and print choices
         size_t len = 0;
-        ret = bink_story_get_current_choices(story, &choices, &len);
-        check_ret(ret, story, NULL);
+        ret = bink_story_get_current_choices(story, &choices, &len, &err_msg);
+        check_ret(ret, story, err_msg);
         //printf("Num. choices: %lu\n", len);
 
         if (len !=0) {
@@ -48,8 +48,8 @@ int main(void) {
             bink_choices_free(choices);
 
             // Always choose the first option
-            ret = bink_story_choose_choice_index(story, 0);
-            check_ret(ret, story, NULL);
+            ret = bink_story_choose_choice_index(story, 0, &err_msg);
+            check_ret(ret, story, err_msg);
         } else {
             end = true;
         }
@@ -83,6 +83,14 @@ We can execute the C tests in the `tests` folder using the `tests/Makefile` file
 
 ```bash
 $ make -f tests/Makefile test
+```
+
+The public C header is generated from the Rust FFI declarations with `cbindgen`.
+To regenerate or verify it, run:
+
+```bash
+$ make -f tests/Makefile header
+$ make -f tests/Makefile header_check
 ```
 
 By now, tests can only be executed on Linux or Macos and you need to have installed a C tool chain.
