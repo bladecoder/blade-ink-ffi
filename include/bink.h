@@ -19,15 +19,38 @@ typedef enum {
   BINK_FAIL_INVALID_ARGUMENT = 6,
 } BINK_Result;
 
+typedef enum {
+  BINK_ERROR_WARNING = 0,
+  BINK_ERROR_ERROR = 1,
+} BINK_ErrorType;
+
+typedef enum {
+  BINK_VALUE_BOOL = 0,
+  BINK_VALUE_INT = 1,
+  BINK_VALUE_FLOAT = 2,
+  BINK_VALUE_STRING = 3,
+  BINK_VALUE_LIST = 4,
+  BINK_VALUE_DIVERT_TARGET = 5,
+  BINK_VALUE_VARIABLE_POINTER = 6,
+} BINK_ValueKind;
+
 typedef struct BINK_Choices BINK_Choices;
 
 typedef struct BINK_FunArgs BINK_FunArgs;
+
+typedef struct BINK_List BINK_List;
 
 typedef struct BINK_Story BINK_Story;
 
 typedef struct BINK_Tags BINK_Tags;
 
 typedef struct BINK_Value BINK_Value;
+
+typedef struct BINK_ValueArray BINK_ValueArray;
+
+typedef struct BINK_VariableObserverHandle BINK_VariableObserverHandle;
+
+typedef void (*BINK_ErrorHandler)(const char*, BINK_ErrorType, void*);
 
 typedef BINK_Value *(*BINK_ExternalFunction)(const char*, const BINK_FunArgs*, void*);
 
@@ -46,11 +69,33 @@ BINK_Result bink_choices_get_text(const BINK_Choices *choices,
 
 void bink_choices_free(BINK_Choices *choices);
 
+BINK_Result bink_choices_get_tags(const BINK_Choices *choices,
+                                  size_t idx,
+                                  BINK_Tags **tags,
+                                  size_t *len,
+                                  char **err_msg);
+
+BINK_Result bink_story_set_error_handler(BINK_Story *story,
+                                         BINK_ErrorHandler handler,
+                                         void *user_data,
+                                         char **err_msg);
+
 BINK_Result bink_bind_external_function(BINK_Story *story,
                                         const char *func_name,
                                         BINK_ExternalFunction function,
                                         void *user_data,
                                         char **err_msg);
+
+BINK_Result bink_bind_external_function_with_options(BINK_Story *story,
+                                                     const char *func_name,
+                                                     BINK_ExternalFunction function,
+                                                     void *user_data,
+                                                     bool lookahead_safe,
+                                                     char **err_msg);
+
+BINK_Result bink_story_set_allow_external_function_fallbacks(BINK_Story *story,
+                                                             bool allow,
+                                                             char **err_msg);
 
 BINK_Result bink_unbind_external_function(BINK_Story *story, const char *func_name, char **err_msg);
 
@@ -61,6 +106,50 @@ BINK_Result bink_fun_args_get(const BINK_FunArgs *args,
                               BINK_Value **value,
                               char **err_msg);
 
+BINK_Result bink_story_switch_flow(BINK_Story *story, const char *flow_name, char **err_msg);
+
+BINK_Result bink_story_remove_flow(BINK_Story *story, const char *flow_name, char **err_msg);
+
+BINK_Result bink_story_switch_to_default_flow(BINK_Story *story, char **err_msg);
+
+BINK_Result bink_list_new(BINK_List **list, char **err_msg);
+
+BINK_Result bink_story_list_new_from_origin(BINK_Story *story,
+                                            const char *origin_name,
+                                            BINK_List **list,
+                                            char **err_msg);
+
+BINK_Result bink_story_list_new_from_item(BINK_Story *story,
+                                          const char *full_item_name,
+                                          BINK_List **list,
+                                          char **err_msg);
+
+BINK_Result bink_list_add_item(BINK_List *list,
+                               const char *full_name,
+                               int32_t value,
+                               char **err_msg);
+
+BINK_Result bink_list_get_count(const BINK_List *list, size_t *count, char **err_msg);
+
+BINK_Result bink_list_get_item(const BINK_List *list,
+                               size_t index,
+                               char **full_name,
+                               int32_t *value,
+                               char **err_msg);
+
+BINK_Result bink_list_get_origin_count(const BINK_List *list, size_t *count, char **err_msg);
+
+BINK_Result bink_list_get_origin(const BINK_List *list,
+                                 size_t index,
+                                 char **origin,
+                                 char **err_msg);
+
+BINK_Result bink_value_new_list(const BINK_List *list, BINK_Value **value, char **err_msg);
+
+BINK_Result bink_value_get_list(const BINK_Value *value, BINK_List **list, char **err_msg);
+
+void bink_list_free(BINK_List *list);
+
 BINK_Result bink_story_new(BINK_Story **story, const char *json_string, char **err_msg);
 
 void bink_story_free(BINK_Story *story);
@@ -70,6 +159,13 @@ BINK_Result bink_story_can_continue(BINK_Story *story, bool *can_continue, char 
 BINK_Result bink_story_cont(BINK_Story *story, char **line, char **err_msg);
 
 BINK_Result bink_story_continue_maximally(BINK_Story *story, char **lines, char **err_msg);
+
+BINK_Result bink_story_continue_async(BINK_Story *story,
+                                      float millisecs_limit_async,
+                                      bool *is_complete,
+                                      char **err_msg);
+
+BINK_Result bink_story_get_current_text(BINK_Story *story, char **text, char **err_msg);
 
 BINK_Result bink_story_get_current_choices(BINK_Story *story,
                                            BINK_Choices **choices,
@@ -83,11 +179,48 @@ BINK_Result bink_story_get_current_tags(BINK_Story *story,
                                         size_t *len,
                                         char **err_msg);
 
+BINK_Result bink_story_get_global_tags(BINK_Story *story,
+                                       BINK_Tags **tags,
+                                       size_t *len,
+                                       char **err_msg);
+
+BINK_Result bink_story_get_tags_for_content_at_path(BINK_Story *story,
+                                                    const char *path,
+                                                    BINK_Tags **tags,
+                                                    size_t *len,
+                                                    char **err_msg);
+
 BINK_Result bink_story_choose_path_string(BINK_Story *story, const char *path, char **err_msg);
+
+BINK_Result bink_story_choose_path_string_with_args(BINK_Story *story,
+                                                    const char *path,
+                                                    bool reset_call_stack,
+                                                    const BINK_ValueArray *args,
+                                                    char **err_msg);
+
+BINK_Result bink_story_evaluate_function(BINK_Story *story,
+                                         const char *func_name,
+                                         const BINK_ValueArray *args,
+                                         BINK_Value **return_value,
+                                         char **text_output,
+                                         char **err_msg);
 
 BINK_Result bink_story_load_state(BINK_Story *story, const char *state, char **err_msg);
 
 BINK_Result bink_story_save_state(BINK_Story *story, char **state, char **err_msg);
+
+BINK_Result bink_story_reset_state(BINK_Story *story, char **err_msg);
+
+BINK_Result bink_story_get_visit_count_at_path_string(BINK_Story *story,
+                                                      const char *path,
+                                                      int32_t *count,
+                                                      char **err_msg);
+
+BINK_Result bink_story_get_current_path(BINK_Story *story, char **path, char **err_msg);
+
+BINK_Result bink_story_build_string_of_hierarchy(BINK_Story *story,
+                                                 char **hierarchy,
+                                                 char **err_msg);
 
 BINK_Result bink_tags_get(const BINK_Tags *tags, size_t idx, char **tag, char **err_msg);
 
@@ -109,6 +242,14 @@ BINK_Result bink_value_get_float(const BINK_Value *value_type, float *value, cha
 
 BINK_Result bink_value_get_string(const BINK_Value *value_type, char **value, char **err_msg);
 
+BINK_Result bink_value_get_kind(const BINK_Value *value_type, BINK_ValueKind *kind, char **err_msg);
+
+BINK_Result bink_value_array_new(BINK_ValueArray **values, char **err_msg);
+
+BINK_Result bink_value_array_push(BINK_ValueArray *values, const BINK_Value *value, char **err_msg);
+
+void bink_value_array_free(BINK_ValueArray *values);
+
 void bink_value_free(BINK_Value *value);
 
 BINK_Result bink_var_get(BINK_Story *story, const char *name, BINK_Value **value, char **err_msg);
@@ -123,6 +264,17 @@ BINK_Result bink_observe_variable(BINK_Story *story,
                                   BINK_VariableObserver observer,
                                   void *user_data,
                                   char **err_msg);
+
+BINK_Result bink_observe_variable_with_handle(BINK_Story *story,
+                                              const char *variable_name,
+                                              BINK_VariableObserver observer,
+                                              void *user_data,
+                                              BINK_VariableObserverHandle **handle,
+                                              char **err_msg);
+
+BINK_Result bink_variable_observer_remove(BINK_Story *story,
+                                          BINK_VariableObserverHandle *handle,
+                                          char **err_msg);
 
 #ifdef __cplusplus
 }  // extern "C"

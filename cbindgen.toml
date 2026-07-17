@@ -14,6 +14,12 @@ include = [
   "BINK_Tags",
   "BINK_Value",
   "BINK_FunArgs",
+  "BINK_ValueArray",
+  "BINK_List",
+  "BINK_VariableObserverHandle",
+  "BINK_ValueKind",
+  "BINK_ErrorType",
   "BINK_VariableObserver",
   "BINK_ExternalFunction",
+  "BINK_ErrorHandler",
 ]

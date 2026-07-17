@@ -386,6 +386,277 @@ void ffi_safety_test()
     puts("FFI safety tests ok.\n");
 }
 
+void count_callback(const char *variable_name, const BINK_Value *new_value, void *user_data)
+{
+    (void)variable_name;
+    (void)new_value;
+    (*(int *)user_data)++;
+}
+
+void function_navigation_and_state_test()
+{
+    int ret = BINK_OK;
+    BINK_Story *story = NULL;
+    BINK_ValueArray *args = NULL;
+    BINK_Value *value = NULL;
+    BINK_Value *return_value = NULL;
+    char *err_msg = NULL;
+    char *text_output = NULL;
+    char *line = NULL;
+    float result = 0.0f;
+
+    char *json_string = read_json_file("./inkfiles/function/func-basic.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+    ret = bink_story_new(&story, json_string, &err_msg);
+    free(json_string);
+    check_ret(ret, story, err_msg);
+
+    ret = bink_value_array_new(&args, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_new_int(2, &value, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_array_push(args, value, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_value_free(value);
+    ret = bink_value_new_int(8, &value, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_array_push(args, value, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_value_free(value);
+    ret = bink_value_new_float(0.4f, &value, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_array_push(args, value, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_value_free(value);
+
+    ret = bink_story_evaluate_function(story, "lerp", args, &return_value, &text_output, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_get_float(return_value, &result, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (result < 4.39f || result > 4.41f || strcmp(text_output, "") != 0) {
+        puts("Function evaluation test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_cstring_free(text_output);
+    bink_value_free(return_value);
+    bink_value_array_free(args);
+    bink_story_free(story);
+
+    story = NULL;
+    args = NULL;
+    json_string = read_json_file("./inkfiles/knot/param-ints.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+    ret = bink_story_new(&story, json_string, &err_msg);
+    free(json_string);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_array_new(&args, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_new_int(15, &value, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_array_push(args, value, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_value_free(value);
+    ret = bink_story_choose_path_string_with_args(story, "give", true, args, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_cont(story, &line, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (strcmp(line, "You give 15 dollars.\n") != 0) {
+        puts("Parameterized path test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_cstring_free(line);
+    bink_value_array_free(args);
+    bink_story_free(story);
+}
+
+void metadata_flow_and_reset_test()
+{
+    int ret = BINK_OK;
+    BINK_Story *story = NULL;
+    BINK_Tags *tags = NULL;
+    BINK_Choices *choices = NULL;
+    BINK_Value *value = NULL;
+    BINK_VariableObserverHandle *observer = NULL;
+    char *err_msg = NULL;
+    char *line = NULL;
+    size_t len = 0;
+    int observer_calls = 0;
+
+    char *json_string = read_json_file("./inkfiles/tags/tags.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+    ret = bink_story_new(&story, json_string, &err_msg);
+    free(json_string);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_get_global_tags(story, &tags, &len, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (len != 2) {
+        puts("Global tags test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_tags_free(tags);
+    ret = bink_story_get_tags_for_content_at_path(story, "knot", &tags, &len, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (len != 1) {
+        puts("Content tags test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_tags_free(tags);
+    bink_story_free(story);
+
+    story = NULL;
+    json_string = read_json_file("./inkfiles/tags/tagsInChoice.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+    ret = bink_story_new(&story, json_string, &err_msg);
+    free(json_string);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_continue_maximally(story, &line, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_cstring_free(line);
+    ret = bink_story_get_current_choices(story, &choices, &len, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_choices_get_tags(choices, 0, &tags, &len, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (len == 0) {
+        puts("Choice tags test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_tags_free(tags);
+    bink_choices_free(choices);
+    bink_story_free(story);
+
+    story = NULL;
+    json_string = read_json_file("./inkfiles/runtime/multiflow-basics.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+    ret = bink_story_new(&story, json_string, &err_msg);
+    free(json_string);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_switch_flow(story, "menu", &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_choose_path_string(story, "knot1", &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_cont(story, &line, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (strcmp(line, "knot 1 line 1\n") != 0) {
+        puts("Flow test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_cstring_free(line);
+    ret = bink_story_remove_flow(story, "menu", &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_switch_to_default_flow(story, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_story_free(story);
+
+    story = NULL;
+    json_string = read_json_file("./inkfiles/runtime/set-get-variables.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+    ret = bink_story_new(&story, json_string, &err_msg);
+    free(json_string);
+    check_ret(ret, story, err_msg);
+    ret = bink_observe_variable_with_handle(story, "x", &count_callback, &observer_calls, &observer, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_new_int(1, &value, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_var_set(story, "x", value, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_value_free(value);
+    ret = bink_variable_observer_remove(story, observer, &err_msg);
+    check_ret(ret, story, err_msg);
+    observer = NULL;
+    ret = bink_value_new_int(2, &value, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_var_set(story, "x", value, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_value_free(value);
+    if (observer_calls != 1) {
+        puts("Observer removal test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    ret = bink_story_reset_state(story, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_get_visit_count_at_path_string(story, "", (int32_t *)&observer_calls, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_story_free(story);
+}
+
+void list_and_async_test()
+{
+    int ret = BINK_OK;
+    BINK_Story *story = NULL;
+    BINK_List *list = NULL;
+    BINK_Value *value = NULL;
+    char *err_msg = NULL;
+    char *item_name = NULL;
+    char *line = NULL;
+    char *lines = NULL;
+    size_t count = 0;
+    int item_value = 0;
+    bool is_complete = false;
+    BINK_ValueKind kind;
+
+    char *json_string = read_json_file("./inkfiles/lists/empty-list-origin.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+    ret = bink_story_new(&story, json_string, &err_msg);
+    free(json_string);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_list_new_from_item(story, "list.a", &list, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_list_get_count(list, &count, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_list_get_item(list, 0, &item_name, &item_value, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (count != 1 || strcmp(item_name, "list.a") != 0 || item_value != 1) {
+        puts("List item test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_cstring_free(item_name);
+    ret = bink_value_new_list(list, &value, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_value_get_kind(value, &kind, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (kind != BINK_VALUE_LIST) {
+        puts("List value kind test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    ret = bink_var_set(story, "list", value, &err_msg);
+    check_ret(ret, story, err_msg);
+    bink_value_free(value);
+    bink_list_free(list);
+    ret = bink_story_continue_maximally(story, &lines, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (strcmp(lines, "a, b\n") != 0) {
+        puts("List origin preservation test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_cstring_free(lines);
+    bink_story_free(story);
+
+    story = NULL;
+    json_string = read_json_file("./inkfiles/basictext/oneline.ink.json");
+    if (json_string == NULL)
+        exit(EXIT_FAILURE);
+    ret = bink_story_new(&story, json_string, &err_msg);
+    free(json_string);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_continue_async(story, 0.0f, &is_complete, &err_msg);
+    check_ret(ret, story, err_msg);
+    ret = bink_story_get_current_text(story, &line, &err_msg);
+    check_ret(ret, story, err_msg);
+    if (!is_complete || strcmp(line, "Line.\n") != 0) {
+        puts("Async continuation test failed.");
+        finish(EXIT_FAILURE, story, err_msg);
+    }
+    bink_cstring_free(line);
+    bink_story_free(story);
+}
+
 int main(void)
 {
     choose_path_string_test();
@@ -393,6 +664,9 @@ int main(void)
     observe_variable_test();
     external_function_test();
     load_save_test();
+    function_navigation_and_state_test();
+    metadata_flow_and_reset_test();
+    list_and_async_test();
     ffi_safety_test();
 
     puts("RT tests ok.\n");

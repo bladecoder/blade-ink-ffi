@@ -8,8 +8,9 @@ use std::{
 use bladeink::story::variable_observer::VariableObserver;
 
 use crate::{
-    fail, ffi_guard, into_value_ptr, ok, read_cstr, story_mut, value_ref, write_ptr, BINK_Result,
-    BINK_Story, BINK_Value, BINK_VariableObserver, ValueHandle,
+    fail, ffi_guard, into_value_ptr, into_variable_observer_handle_ptr, ok, read_cstr, story_mut,
+    value_ref, write_ptr, BINK_Result, BINK_Story, BINK_Value, BINK_VariableObserver,
+    BINK_VariableObserverHandle, ValueHandle, VariableObserverHandle,
 };
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -127,6 +128,83 @@ pub extern "C" fn bink_observe_variable(
                 user_data,
             })),
         ) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
+}
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[no_mangle]
+pub extern "C" fn bink_observe_variable_with_handle(
+    story: *mut BINK_Story,
+    variable_name: *const c_char,
+    observer: BINK_VariableObserver,
+    user_data: *mut c_void,
+    handle: *mut *mut BINK_VariableObserverHandle,
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let Some(observer) = observer else {
+            return fail(err_msg, "observer callback must not be NULL.");
+        };
+        if handle.is_null() {
+            return fail(err_msg, "handle output must not be NULL.");
+        }
+        unsafe { *handle = std::ptr::null_mut() };
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let variable_name = match unsafe { read_cstr(variable_name, err_msg, "variable_name") } {
+            Ok(variable_name) => variable_name,
+            Err(result) => return result,
+        };
+        let callback: Rc<RefCell<dyn VariableObserver>> = Rc::new(RefCell::new(VObserver {
+            callback: observer,
+            user_data,
+        }));
+        match story
+            .story
+            .observe_variable(variable_name, callback.clone())
+        {
+            Ok(_) => {
+                let id = story.next_variable_observer_id;
+                story.next_variable_observer_id += 1;
+                story.variable_observers.insert(id, callback);
+                unsafe {
+                    *handle = into_variable_observer_handle_ptr(VariableObserverHandle { id });
+                }
+                ok()
+            }
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
+}
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[no_mangle]
+pub extern "C" fn bink_variable_observer_remove(
+    story: *mut BINK_Story,
+    handle: *mut BINK_VariableObserverHandle,
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        if handle.is_null() {
+            return fail(err_msg, "handle must not be NULL.");
+        }
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let handle = unsafe { Box::from_raw(handle.cast::<VariableObserverHandle>()) };
+        let Some(observer) = story.variable_observers.remove(&handle.id) else {
+            return fail(
+                err_msg,
+                "observer handle does not belong to this story or was removed.",
+            );
+        };
+        match story.story.remove_variable_observer(&observer, None) {
             Ok(_) => ok(),
             Err(e) => fail(err_msg, e.to_string()),
         }

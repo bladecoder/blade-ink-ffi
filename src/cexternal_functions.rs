@@ -83,6 +83,60 @@ pub extern "C" fn bink_bind_external_function(
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
+pub extern "C" fn bink_bind_external_function_with_options(
+    story: *mut BINK_Story,
+    func_name: *const c_char,
+    function: BINK_ExternalFunction,
+    user_data: *mut c_void,
+    lookahead_safe: bool,
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let Some(function) = function else {
+            return fail(err_msg, "external function callback must not be NULL.");
+        };
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        let func_name = match unsafe { read_cstr(func_name, err_msg, "func_name") } {
+            Ok(func_name) => func_name,
+            Err(result) => return result,
+        };
+
+        match story.story.bind_external_function(
+            func_name,
+            Rc::new(RefCell::new(ExtFun {
+                callback: function,
+                user_data,
+            })),
+            lookahead_safe,
+        ) {
+            Ok(_) => ok(),
+            Err(e) => fail(err_msg, e.to_string()),
+        }
+    })
+}
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[no_mangle]
+pub extern "C" fn bink_story_set_allow_external_function_fallbacks(
+    story: *mut BINK_Story,
+    allow: bool,
+    err_msg: *mut *mut c_char,
+) -> BINK_Result {
+    ffi_guard(err_msg, || {
+        let story = match unsafe { story_mut(story, err_msg) } {
+            Ok(story) => story,
+            Err(result) => return result,
+        };
+        story.story.set_allow_external_function_fallbacks(allow);
+        ok()
+    })
+}
+
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+#[no_mangle]
 pub extern "C" fn bink_unbind_external_function(
     story: *mut BINK_Story,
     func_name: *const c_char,
